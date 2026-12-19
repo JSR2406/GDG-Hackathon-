@@ -344,3 +344,17 @@ MIT License - Built for hackathon demonstration
 **Built with ❤️ for campus sustainability**
 
 🌍 **Reduce. Reuse. Eco-Sync.**
+
+## Engineering review
+
+| Implementation area | Code or documentation |
+| --- | --- |
+| Matching and service logic | [`backend`](backend) |
+| Campus barter UI | [`frontend`](frontend) |
+| Hosting adapter | [`api`](api) |
+| Hackathon workflow | [`HACKATHON_GUIDE.md`](HACKATHON_GUIDE.md) |
+| Setup notes | [`DEPLOYMENT_GUIDE.md`](DEPLOYMENT_GUIDE.md) |
+
+Use sample items for image listing and barter matching. Model suggestions and eco-credit values are prototype outputs, not measured environmental impacts.
+
+For code review, open a scoped [issue](https://github.com/JSR2406/GDG-Hackathon-/issues) or [pull request](https://github.com/JSR2406/GDG-Hackathon-/pulls) with a reproducible case and the relevant verification result.
