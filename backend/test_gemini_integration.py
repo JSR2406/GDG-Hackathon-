@@ -1,72 +1,57 @@
-import asyncio
+"""No network or pretrained provider calls; synthetic fixture abstention tests."""
+from io import BytesIO
 import os
-import shutil
+import pytest
+from PIL import Image
+from fastapi.testclient import TestClient
+from app.main import app
 from app.services.gemini_agent import get_gemini_analyzer
 
-async def test_gemini_integration():
-    print("🧪 Starting Gemini Integration Test...")
-    
-    # 1. Setup Test Data
-    test_image_path = "uploads/test_image.jpg"
-    
-    # Create a real (small) image if it doesn't exist processing might fail on "dummy text"
-    # So we'll create a tiny 1x1 pixel image using PIL to be safe
-    from PIL import Image
-    img = Image.new('RGB', (100, 100), color = 'red')
-    img.save(test_image_path)
-    print(f"✅ Created test image at {test_image_path}")
-    
-    # 2. Initialize Analyzer
-    analyzer = get_gemini_analyzer()
-    api_key_status = "✅ Present" if analyzer.model else "⚠️ Missing (Using Mock)"
-    print(f"ℹ️ API Key Status: {api_key_status}")
-    
-    # 3. specific test for "textbook" behavior (mock trigger)
-    # We rename the file to trigger specific mock logic if key is missing
-    mock_trigger_path = "uploads/engineering_textbook.jpg"
-    shutil.copy(test_image_path, mock_trigger_path)
-    
-    try:
-        print("\n🔍 Analyzing Item 1 (Textbook Context)...")
-        result = await analyzer.analyze_item_photo(mock_trigger_path)
-        
-        # 4. Validate Schema
-        required_fields = [
-            "item_name", "category", "condition", 
-            "estimated_department", "description", 
-            "suggested_wants", "eco_value", "confidence"
-        ]
-        
-        missing_fields = [f for f in required_fields if f not in result]
-        
-        if missing_fields:
-            print(f"❌ FAST FAIL: Missing fields in response: {missing_fields}")
-        else:
-            print("✅ Response Schema Valid")
-            print(f"   Name: {result['item_name']}")
-            print(f"   Category: {result['category']}")
-            print(f"   Confidence: {result['confidence']}")
-            print(f"   Eco Value: {result['eco_value']}")
-            
-        # 5. Test Error Handling (Non-existent file)
-        print("\n🔍 Testing Error Handling...")
-        try:
-            await analyzer.analyze_item_photo("non_existent_file.jpg")
-            print("❌ Should have failed or handled non-existent file gracefully") 
-            # Note: The current implementation catches exception and returns mock, 
-            # so we check if it returns a valid "fallback" response or valid mock
-        except Exception as e:
-            print(f"✅ Correctly caught exception: {e}") 
+client = TestClient(app)
 
-    except Exception as e:
-        print(f"❌ Test Failed with Exception: {e}")
-    finally:
-        # Cleanup
-        if os.path.exists(test_image_path):
-            os.remove(test_image_path)
-        if os.path.exists(mock_trigger_path):
-            os.remove(mock_trigger_path)
-        print("\n✨ Test Complete")
+def session():
+    response = client.post("/api/v1/users/demo-session", json={"consent_synthetic": True})
+    assert response.status_code == 200
+    data = response.json()
+    return data["id"], {"Authorization": "Bearer " + data["access_token"]}
 
-if __name__ == "__main__":
-    asyncio.run(test_gemini_integration())
+def fixture():
+    buffer = BytesIO()
+    Image.new("RGB", (20, 20), color=(43, 100, 50)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+def test_provider_disabled_even_if_key_environment_is_present(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-test-key-never-used")
+    result = get_gemini_analyzer().unknown_result()
+    assert result["status"] == "unknown"
+    assert result["confidence"] is None
+    assert result["category"] is None
+    assert result["source"] == "provider_disabled"
+
+def test_synthetic_image_no_filename_guess_no_storage_or_item():
+    user_id, headers = session()
+    endpoint = f"/api/v1/items/users/{user_id}/items/upload-photo"
+    image = fixture()
+    for filename in ["engineering_textbook.png", "lab_coat.png"]:
+        response = client.post(endpoint, headers=headers, files={"file": (filename, image, "image/png")}, data={"consent_synthetic": "true"})
+        assert response.status_code == 200
+        result = response.json()
+        assert result["item_name"] is None
+        assert result["confidence"] is None
+        assert result["status"] == "unknown"
+    assert client.get(f"/api/v1/items/users/{user_id}/items", headers=headers).json() == []
+    assert client.get("/uploads/engineering_textbook.png").status_code == 404
+
+@pytest.mark.parametrize("payload,mime,consent,status", [
+    (b"not a photo", "image/png", "true", 400),
+    (b"dummy", "text/plain", "true", 415),
+    (fixture(), "image/png", "false", 400),
+    (fixture(), "image/jpeg", "true", 400),
+    (b"x" * (2 * 1024 * 1024 + 1), "image/png", "true", 413),
+])
+def test_invalid_unconsented_or_oversize_records_are_rejected(payload, mime, consent, status):
+    user_id, headers = session()
+    response = client.post(f"/api/v1/items/users/{user_id}/items/upload-photo", headers=headers,
+                           files={"file": ("fixture.png", payload, mime)}, data={"consent_synthetic": consent})
+    assert response.status_code == status
+    assert client.get(f"/api/v1/items/users/{user_id}/items", headers=headers).json() == []

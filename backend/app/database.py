@@ -1,29 +1,23 @@
-from sqlalchemy import create_engine
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
-import os
-from dotenv import load_dotenv
+"""Isolated demo database. Never attach the former user DB or a remote account."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import declarative_base, sessionmaker
 
-load_dotenv()
+# Per-process disposable storage; no DATABASE_URL or previous /tmp/eco_sync.db.
+_tempdir = TemporaryDirectory(prefix="eco-sync-demo-")
+path = Path(_tempdir.name) / "demo.sqlite"
+engine = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False, "timeout": 5})
 
-DB_PATH = "sqlite:///./eco_sync.db"
-# Vercel / Linux writable path check
-if os.path.exists("/tmp"):
-    DB_PATH = "sqlite:////tmp/eco_sync.db"
-
-DATABASE_URL = os.getenv("DATABASE_URL", DB_PATH)
-
-engine = create_engine(
-    DATABASE_URL,
-    connect_args={"check_same_thread": False} if "sqlite" in DATABASE_URL else {}
-)
+@event.listens_for(engine, "connect")
+def configure_sqlite(connection, _):
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.execute("PRAGMA journal_mode=WAL")
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
 Base = declarative_base()
 
 def get_db():
-    """Dependency for getting database session"""
     db = SessionLocal()
     try:
         yield db

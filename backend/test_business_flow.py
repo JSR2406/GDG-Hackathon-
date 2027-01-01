@@ -1,120 +1,122 @@
-import requests
-import json
-import time
+"""Offline synthetic users only; verify ownership, conservation of reservations and points."""
 
-# Use Local for robust testing
-BASE_URL = "http://localhost:8000/api/v1"
+from concurrent.futures import ThreadPoolExecutor
+from fastapi.testclient import TestClient
+from app.main import app
 
-def print_step(msg):
-    print(f"\n{'='*50}\n👉 {msg}\n{'='*50}")
+client = TestClient(app)
+BASE = "/api/v1"
 
-def run_test():
-    print_step("STARTING ECO-SYNC FULL SYSTEM TEST (Demo Profiles)")
+def actor():
+    response = client.post(BASE + "/users/demo-session", json={"consent_synthetic": True})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert "email" not in data and "hostel" not in data and data["demo_only"] is True
+    return data["id"], {"Authorization": "Bearer " + data["access_token"]}
 
-    # 1. SETUP DEMO USERS
-    users = [
-        {"name": "Alice Logistics", "email": "alice@corp.com", "semester": 1, "department": "Logistics", "hostel": "Block A", "role": "Demo Owner"},
-        {"name": "Bob IT Solutions", "email": "bob@tech.com", "semester": 2, "department": "IT", "hostel": "Block B", "role": "Demo Owner"},
-        {"name": "Charlie Sales", "email": "charlie@sales.com", "semester": 3, "department": "Sales", "hostel": "Block C", "role": "Demo Owner"}
-    ]
-    
-    user_ids = {}
+def listing(user, category, name):
+    uid, headers = user
+    response = client.post(f"{BASE}/items/users/{uid}/items", headers=headers,
+                           json={"name": name, "category": category, "condition":"good", "consent_synthetic": True})
+    assert response.status_code == 200, response.text
+    return response.json()["id"]
 
-    for u in users:
-        print(f"Checking/Creating User: {u['name']}...")
-        try:
-            res = requests.post(f"{BASE_URL}/users/", json=u)
-            if res.status_code == 200:
-                data = res.json()
-                user_ids[u['email']] = data['id']
-                print(f"✅ Created/Found User ID: {data['id']}")
-            else:
-                # If 400 (likely email exists), fetch list
-                all_users = requests.get(f"{BASE_URL}/users/").json()
-                found = next((x for x in all_users if x['email'] == u['email']), None)
-                if found:
-                    user_ids[u['email']] = found['id']
-                    print(f"✅ Found Existing User ID: {found['id']}")
-                else:
-                    print(f"❌ Failed to create/find user {u['email']}")
-        except Exception as e:
-            print(f"❌ Connection Error: {e}")
-            return
+def intent(user, item, wants):
+    uid, headers = user
+    return client.post(f"{BASE}/barter/barter-intents?user_id={uid}", headers=headers,
+                       json={"item_id":item, "want_category":wants})
 
-    alice_id = user_ids.get("alice@corp.com")
-    bob_id = user_ids.get("bob@tech.com")
-    
-    if not alice_id or not bob_id:
-        print("❌ Critical: Alice or Bob ID missing. Aborting.")
-        return
+def matches(user):
+    uid, headers = user
+    response = client.get(f"{BASE}/matches/{uid}", headers=headers)
+    assert response.status_code == 200
+    return response.json()
 
-    # 2. ITEM UPLOAD (Alice uploads 'Old Textbook')
-    print_step("TEST: Item Upload with Photo URL")
-    item_payload = {
-        "name": "Old Biology Textbook",
-        "category": "Textbooks",
-        "condition": "Used",
-        "description": "Standard bio book, slight wear",
-        "photo_url": "https://images.unsplash.com/photo-1544947950-fa07a98d237f?auto=format&fit=crop&q=80&w=300"
-    }
-    res = requests.post(f"{BASE_URL}/items/users/{alice_id}/items", json=item_payload)
-    
-    item_id = None
-    if res.status_code == 200:
-        item = res.json()
-        item_id = item['id']
-        print(f"✅ Item Uploaded: {item['name']} (ID: {item['id']})")
-    else:
-        print(f"❌ Item Upload Failed: {res.text}")
+def credits(user):
+    uid, headers = user
+    return client.get(f"{BASE}/eco-credits/{uid}", headers=headers).json()
 
-    # 3. BARTER INTENT (Alice wants 'Calculator')
-    print_step("TEST: Creating Barter Intent")
-    intent_payload = {
-        "item_id": item_id if item_id else 1, 
-        "want_category": "Electronics",
-        "description": "Need a scientific calculator",
-        "is_emergency": False
-    }
-    # Fix: Pass user_id as query param
-    res = requests.post(f"{BASE_URL}/barter/barter-intents?user_id={alice_id}", json=intent_payload)
-    if res.status_code == 200:
-        data = res.json()
-        print(f"✅ Intent Created! Match Found? {data.get('match_found')}")
-        if data.get('match_found'):
-            print(f"   🎉 MATCH DETAILS: {data['match']}")
-    else:
-        print(f"❌ Barter Intent Failed: {res.text}")
+def items(user):
+    uid, headers = user
+    return client.get(f"{BASE}/items/users/{uid}/items", headers=headers).json()
 
-    # 4. LOST & FOUND (Bob reports lost Keys)
-    print_step("TEST: Lost & Found Posting")
-    lf_payload = {
-        "item_name": "Car Keys",
-        "category": "Accessories",
-        "description": "Lost near parking lot",
-        "type": "lost", 
-        "photo_url": "https://dummyimage.com/300"
-    }
-    # Fix: Pass user_id as query param
-    res = requests.post(f"{BASE_URL}/lost-found/?user_id={bob_id}", json=lf_payload)
-    if res.status_code == 200:
-        lf_item = res.json()
-        print(f"✅ Lost Item Posted: {lf_item['item_name']} (ID: {lf_item['id']})")
-    else:
-        print(f"❌ Lost & Found Failed: {res.text}")
+def accept(user, match_id):
+    uid, headers = user
+    return client.post(f"{BASE}/matches/{match_id}/accept?user_id={uid}", headers=headers)
 
-    # 5. IMAGE UPLOAD ENDPOINT
-    print_step("TEST: Image Upload Endpoint")
-    with open("test_img.jpg", "w") as f: f.write("dummy image content")
-    
-    # Fix: Send as image/jpeg
-    files = {'file': ('test_img.jpg', open('test_img.jpg', 'rb'), 'image/jpeg')}
-    res = requests.post(f"{BASE_URL}/lost-found/upload", files=files)
-    if res.status_code == 200:
-        print(f"✅ Image Upload Success: URL = {res.json()['photo_url']}")
-    else:
-        print(f"❌ Image Upload Failed: {res.text}")
+def test_no_real_registration_or_impersonation():
+    assert client.post(BASE + "/users/", json={"name":"Not used","email":"invalid@example.test"}).status_code == 410
+    assert client.post(BASE + "/users/demo-session", json={"consent_synthetic":False}).status_code == 422
+    a, b = actor(), actor()
+    b_item = listing(b, "electronics", "Synthetic calculator")
+    assert client.get(f"{BASE}/items/users/{b[0]}/items").status_code == 401
+    assert client.get(f"{BASE}/items/users/{b[0]}/items", headers=a[1]).status_code == 403
+    assert client.get(f"{BASE}/items/{b_item}", headers=a[1]).status_code == 404
+    assert client.post(f"{BASE}/items/users/{b[0]}/items",headers=a[1],json={"name":"Not owned","category":"textbook","condition":"good","consent_synthetic":True}).status_code == 403
+    assert intent(a,b_item,"textbook").status_code == 404
 
-    print_step("✅✅ TEST COMPLETE - ALL FEATURES VERIFIED ✅✅")
+def test_reciprocal_reservation_consent_and_idempotent_credits():
+    a,b,c=actor(),actor(),actor()
+    a_item=listing(a,"textbook","Demo textbook")
+    b_item=listing(b,"lab equipment","Demo lab coat")
+    c_item=listing(c,"textbook","Other fixture")
+    assert not intent(a,a_item,"lab equipment").json()["match_found"]
+    assert intent(a,a_item,"lab equipment").status_code==409
+    found=intent(b,b_item,"textbook").json()
+    assert found["match_found"]
+    assert found["match"]["confidence"] is None
+    mid=found["match"]["id"]
+    assert matches(a)[0]["id"]==mid and matches(b)[0]["id"]==mid and matches(c)==[]
+    assert items(a)[0]["status"]=="in_swap" and items(b)[0]["status"]=="in_swap"
+    assert intent(b,b_item,"textbook").status_code==409
+    assert not intent(c,c_item,"lab equipment").json()["match_found"]
+    assert accept(c,mid).status_code==403
+    assert accept(a,mid).json()["status"]=="pending"
+    assert credits(a)==[] and credits(b)==[]
+    # Two concurrent retries of the final consent: only one completion and credit set.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results=list(pool.map(lambda _:accept(b,mid), range(2)))
+    assert all(r.status_code==200 and r.json()["status"]=="completed" for r in results)
+    assert accept(a,mid).json()["status"]=="completed"
+    assert len(credits(a))==len(credits(b))==1
+    assert credits(a)[0]["amount"]==credits(b)[0]["amount"]==10
+    for user in [a, b]:
+        assert client.get(f"{BASE}/users/{user[0]}/stats", headers=user[1]).json()["total_swaps"] == 1
+    board = client.get(BASE + "/eco-credits/leaderboard/top", headers=a[1]).json()
+    assert sum(row["total_eco_credits"] for row in board if row["user_id"] in (a[0], b[0])) == 20
+    assert all(row["demo_only"] and "email" not in row for row in board)
+    assert items(a)[0]["status"]=="swapped" and items(b)[0]["status"]=="swapped"
+    assert intent(a,a_item,"lab equipment").status_code==409
 
-if __name__ == "__main__":
-    run_test()
+def test_exact_categories_and_distinct_three_way_cycle():
+    a,b,c=actor(),actor(),actor()
+    a_item=listing(a,"drafting tools","Synthetic drafter")
+    b_item=listing(b,"clothing","Synthetic coat")
+    c_item=listing(c,"stationery","Synthetic pencil set")
+    assert not intent(a,a_item,"clothing").json()["match_found"]
+    assert not intent(b,b_item,"stationery").json()["match_found"]
+    r=intent(c,c_item,"drafting tools").json()
+    assert r["match_found"] and r["match"]["type"]=="three_way"
+    mid=r["match"]["id"]
+    for user in [a,b,c]:
+        assert matches(user)[0]["id"]==mid
+    assert accept(a,mid).json()["status"]=="pending"
+    assert accept(c,mid).json()["status"]=="pending"
+    assert accept(b,mid).json()["status"]=="completed"
+    assert all(len(credits(user))==1 for user in [a,b,c])
+
+def test_lost_found_text_only_and_no_public_photo():
+    a=actor()
+    assert client.post(f"{BASE}/lost-found/?user_id={a[0]}", headers=a[1],
+                       json={"item_name":"Demo umbrella","category":"accessories","type":"lost","consent_synthetic":True}).status_code==200
+    assert client.post(BASE+"/lost-found/upload",headers=a[1]).status_code==410
+    assert client.get(BASE+"/lost-found/",headers=a[1]).status_code==200
+    assert client.get(BASE+"/lost-found/").status_code==401
+
+def test_contact_text_rejected_without_echo_or_record():
+    a=actor()
+    payload={"name":"demo@example.com","category":"general","condition":"unknown","consent_synthetic":True}
+    response=client.post(f"{BASE}/items/users/{a[0]}/items",headers=a[1],json=payload)
+    assert response.status_code==422
+    assert "demo@example.com" not in response.text
+    assert items(a)==[]

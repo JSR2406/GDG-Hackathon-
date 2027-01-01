@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, Boolean, ForeignKey, Text, Float
+from sqlalchemy import Column, Integer, String, DateTime, Boolean, ForeignKey, Text, Float, UniqueConstraint
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from app.database import Base
@@ -91,6 +91,7 @@ class LostFound(Base):
 
 class EcoCredit(Base):
     __tablename__ = "eco_credits"
+    __table_args__ = (UniqueConstraint("user_id", "match_id", name="uq_demo_credit_per_match"),)
     
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
