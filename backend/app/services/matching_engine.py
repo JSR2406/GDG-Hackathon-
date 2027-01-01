@@ -34,7 +34,7 @@ def calculate_match_score(user_a: models.User, user_b: models.User,
 
 def item_matches_want(item_category: str, want_category: str) -> float:
     """Check if item category matches what user wants"""
-    return similarity_score(item_category, want_category)
+    return 1.0 if item_category.strip().casefold() == want_category.strip().casefold() else 0.0
 
 def find_direct_match(db: Session, user_id: int) -> Optional[Dict]:
     """Find 2-way direct swap: A has what B wants, B has what A wants"""
@@ -96,7 +96,7 @@ def find_direct_match(db: Session, user_id: int) -> Optional[Dict]:
                     "type": "direct",
                     "participants": participants,
                     "match_score": match_score,
-                    "explanation": f"Perfect 2-way match found! {my_user.name} and {other_user.name} have what each other wants.",
+                    "explanation": f"Candidate 2-way exact-category match. {my_user.name} and {other_user.name} have what each other wants.",
                     "flow": f"{my_user.name} ({my_item.name}) ↔ {other_user.name} ({other_item.name})"
                 }
     
@@ -177,7 +177,7 @@ def find_three_way_cycle(db: Session, user_id: int) -> Optional[Dict]:
                     return {
                         "type": "three_way",
                         "participants": participants,
-                        "explanation": f"Amazing 3-way circular swap detected! {user_a.name}, {user_b.name}, and {user_c.name} form a perfect cycle.",
+                        "explanation": f"Candidate 3-way exact-category cycle. {user_a.name}, {user_b.name}, and {user_c.name} may form a synthetic cycle, subject to consent.",
                         "flow": f"{user_a.name} ({item_a.name}) → {user_b.name} ({item_b.name}) → {user_c.name} ({item_c.name}) → {user_a.name}"
                     }
     

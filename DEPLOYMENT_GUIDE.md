@@ -1,3 +1,5 @@
+> Historical hackathon deployment notes only. Current version is a local synthetic demo, with no real account/provider or verified deployment. See README.md; do not execute these legacy deployment instructions for the current draft.
+
 # Eco-Sync Deployment Guide
 
 ## 🚀 Live URL
